@@ -1,0 +1,98 @@
+================================================================
+TRIO LIVE - MOBILE CHEATSHEET  (iPhone)
+================================================================
+Server   : ubuntu@<STATIC_IP>    (Lightsail Mumbai; SSH key only)
+Egress IP: <STATIC_IP>           <-- SAME address, permanently. Kite whitelist this ONCE.
+           (Lightsail static IP does not change on stop/start/reboot/resize)
+Local root: use  sudo   on every command below
+App dir  : /opt/trio     (owned by user: trio)
+Logs     : /opt/trio/output/session_<YYYY-MM-DD>_server.log
+Service  : trio-live.service  +  trio-live.timer (Mon-Fri 09:10 IST)
+SSH app  : Shelly / Termius / WebSSH (free tiers are enough)
+
+----------------------------------------------------------------
+1) EVERY TRADING MORNING (2 min, before 09:55 IST)
+----------------------------------------------------------------
+a) SSH in:
+      ssh ubuntu@<STATIC_IP>
+
+b) Refresh the Kite token (prints a login URL):
+      cd /opt/trio
+      sudo -u trio .venv/bin/python scripts/kite_token_refresh.py
+
+c) On the iPhone, open the printed URL in Safari, log in
+   (password + TOTP). The page may fail to load - that is normal.
+   Copy ONLY the request_token value from the address bar:
+      ...?request_token=XXXXXXXX&action=login&status=success
+
+d) Paste it back in the SSH session and press Enter.
+   You want to see:  "READY for preflight / probe."
+
+NOTE: always run it as  sudo -u trio ...  so .env stays owned by
+      the same user the service runs as. Root-owned .env = service
+      cannot read the token.
+
+----------------------------------------------------------------
+2) CHECK TODAY IS ALIVE
+----------------------------------------------------------------
+      systemctl status trio-live --no-pager
+      systemctl status trio-live.timer --no-pager
+      tail -f /opt/trio/output/session_$(TZ=Asia/Kolkata date +%F)_server.log
+
+Live trace (10s P&L / position):
+      tail -f /opt/trio/output/pnl_trace_$(TZ=Asia/Kolkata date +%Y%m%d).csv
+
+Everything important is also pushed to Telegram.
+Ctrl-C stops tail only - it does NOT stop the session.
+
+----------------------------------------------------------------
+3) SAFE SMOKE TEST (no orders)
+----------------------------------------------------------------
+      cd /opt/trio
+      bash deploy/start_live_daily.sh --dry-run --once
+Must show: preflight PASS, no BLOCKED / BELOW FLOOR / FAILED / MISSING.
+
+----------------------------------------------------------------
+4) EMERGENCY: position is open and you want it flat NOW
+----------------------------------------------------------------
+      cd /opt/trio
+      sudo -u trio .venv/bin/python scripts/weekday_live.py \
+           --flatten --weekday-live $(TZ=Asia/Kolkata date +%F) \
+           --confirm WEEKDAY-LIVE
+
+Then verify flat:
+      sudo -u trio .venv/bin/python scripts/weekday_live.py \
+           --preflight --weekday-live $(TZ=Asia/Kolkata date +%F)
+
+----------------------------------------------------------------
+5) PROCESS DIED WITH A POSITION OPEN -> RESUME (do not restart blindly)
+----------------------------------------------------------------
+      cd /opt/trio
+      sudo -u trio .venv/bin/python scripts/weekday_live.py \
+           --resume --weekday-live $(TZ=Asia/Kolkata date +%F) \
+           --confirm WEEKDAY-LIVE --interval 10
+
+----------------------------------------------------------------
+6) SERVICE CONTROLS
+----------------------------------------------------------------
+      systemctl start trio-live        # start now
+      systemctl stop trio-live         # SIGINT -> runner tries to flatten
+      systemctl restart trio-live
+      journalctl -u trio-live -n 200 --no-pager
+      systemctl list-timers trio-live.timer
+
+----------------------------------------------------------------
+7) GOLDEN RULES
+----------------------------------------------------------------
+- ONE HOST PER DAY. Never run the laptop and the server on the same
+  day: separate state files = duplicate-order risk.
+- Do NOT stop/reboot the VM between 09:15 and 15:10 IST while a
+  position is open. Stops are client-side; a dead host is an
+  unprotected position.
+- Never run two sessions for the same date.
+- Egress IP is now STATIC (Lightsail). Whitelist it in Kite once;
+  no morning re-whitelist after reboots.
+- A stale token still fails CLOSED (order rejected, no bad trade).
+  Worst case is a missed entry, not a wrong one.
+- .env holds secrets: chmod 600, never in git, never in chat.
+================================================================

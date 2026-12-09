@@ -1,0 +1,345 @@
+# ============================================================================
+# TRIO - Trading Intelligence and Optimization
+# Configuration file — all tunable parameters live here
+# DISCLAIMER: This software is for educational purposes only. Not financial advice.
+# ============================================================================
+
+general:
+  mode: "paper"                    # paper | live (live requires explicit enable)
+  log_level: "INFO"                # DEBUG, INFO, WARNING, ERROR
+  output_dir: "output"
+  export_format: "csv"             # csv | json | both
+
+# Audit trail: one JSON line per scan/screen/order/guard/close event.
+# Send output/trade_log.jsonl (.csv mirror auto-written at session end)
+# after any session for a full right/wrong audit.
+logging:
+  trade_log: "output/trade_log.jsonl"
+
+# Forward (paper) testing schedule. The loop only trades inside the NSE
+# session below. Daily (1d) scans work on the previous close any time;
+# intraday (15m) scans should run only inside this window — before the open
+# there are no prints and the signal engine has nothing fresh to score.
+forward_test:
+  market: "NSE"
+  session_start: "09:20"
+  session_end: "15:15"
+  timezone: "Asia/Kolkata"
+  interval_seconds: 900
+  session_log_dir: "logs/paper_sessions"
+
+symbols:
+  # 15-name intraday watchlist: the 20-name list minus the 5 consistent
+  # losers from the 40-session walk-forward (blocks 15-25, ~Aug 26-Oct 05:
+  # 299 trades, 60.5% win, +9549.56). Removed: TATASTEEL (30.8%),
+  # INFY (33.3%), AXISBANK (50.0%, -145.90), TCS (53.3%, -135.41),
+  # KOTAKBANK (61.5% win but -96.83 — wins too small, losses too big).
+  # The screener ranks and takes max 3 per scan, so a cleaner list means
+  # fewer losing candidates competing for slots — not more trades.
+  - "RELIANCE.NS"
+  - "HDFCBANK.NS"
+  - "ICICIBANK.NS"
+  - "SBIN.NS"
+  - "ITC.NS"
+  - "LT.NS"
+  - "MARUTI.NS"
+  - "HINDUNILVR.NS"
+  - "SUNPHARMA.NS"
+  - "TITAN.NS"
+  - "ULTRACEMCO.NS"
+  - "ONGC.NS"
+  - "M&M.NS"
+  - "BAJFINANCE.NS"
+  - "HCLTECH.NS"
+
+# Trading account model. Shorts ENABLED for wider scan (see: allow_shorts: true).
+# Evidence ladder:
+#   A. long-only equity, local paper   <- VALIDATE FIRST
+#   B. short-only equity               <- needs multi-regime + swaps/lots of trades
+#   C. long+short, D. MegaBull equity, E. options, F/G. ladder phases, H. live rescans
+# Enable shorts ONLY after A is proven forward-paper with costs/slippage and
+# separate long/short drawdown + regime analysis ships.
+# CNC/delivery accounts CANNOT short: the paper loop still clips/skips SELL
+# without holdings (see settlement tests).
+trading:
+  allow_shorts: true
+
+# Short-shadow validation: when only=true, day_session replay *skips*
+# SELL entries (records them as short-shadow intent in the debug ledger)
+# so the short side's P&L can be measured without live risk. Flip to
+# false / remove to trade shorts normally in replay.
+short_shadow:
+  only: false
+
+# Max concurrent positions allowed in the session
+risk_management:
+  max_open_positions: 3
+
+# Broker provider. "megabull" routes all fills to the MegaBull free paper
+# API (MIS intraday; account holds Rs5,00,000 virtual, key in .env as
+# MEGABULL_API_KEY — never paste it here). "paper" keeps the local
+# in-memory simulator (offline default for the test suite).
+#
+# NOTE: the test suite is unaffected — tests/conftest.py pins
+# TRIO_BROKER_PROVIDER=paper, which takes precedence over this value.
+broker:
+  provider: "megabull"
+  base_url: "https://api.megabull.in"
+
+# Screener: scan the basket, rank setups by quality, trade only the best.
+# rank = confidence x edge-in-ATR x setup-bonus (pullback-long 1.5,
+# composite-short 1.0, other 0.5). Entries inside 0.25 ATR of their stop
+# score zero. An empty screen (nothing met the bar) is normal.
+screener:
+  basket: "nifty100"          # basket name in src/screener.py, or a raw list
+  max_positions_to_open: 3   # sure-only: 3 parallel positions, not 2
+  min_rank: 55.0             # was 40 — filters weak edge (lowered for more setups)
+  min_confidence: 70         # was 60 — requires high conviction; keeps loss filter tight
+  # Shadow thresholds (log-only): compare sure-only vs old and extreme
+  shadow_thresholds:
+    - { name: "legacy_60_40", min_confidence: 60, min_rank: 40 }
+    - { name: "tight_80_100", min_confidence: 80, min_rank: 100 }
+  max_positions_to_open_shadow: 3
+
+# NIFTY 50 options expression (index only, buy-only, defined risk).
+# Spot view comes from the validated engine; options only replace HOW a
+# BUY/SELL is held. Paper fills via options_paper (live mid / LTP / BS sim).
+# Live Kite fills need the Kite Connect plan (~Rs500/mo) + keys in Secrets.
+# Options stay DISABLED for production validation (separate experiment E).
+# Expiry, bid/ask, chain freshness, strike/lot-size, leg failure, slippage,
+# taxes and theta all need their own proof AFTER the equity system is proven.
+# Keep options EXPLICIT: set enabled: true only for the options experiment.
+options:
+  enabled: true              # attach option_legs to screened candidates
+  # Which book the index options execute on:
+  #   "paper"    -> local options_paper sim (chain-mid fills; legacy)
+  #   "megabull" -> MegaBull remote paper so the NIFTY position is VISIBLE
+  #                 in the MegaBull app. Probed live 2026-10-08: their
+  #                 buysell rejected every options variant (MIS lot-size
+  #                 error, NRML 500), so if a leg can't fill the overlay
+  #                 unwinds any sister leg and books a LOCAL SHADOW sim
+  #                 instead. Equity flow is never blocked. Revert to
+  #                 "paper" if MegaBull keeps rejecting and you just want
+  #                 the quiet local sim.
+  broker: "megabull"
+  underlying: "NIFTY"         # index only (liquid chain, tightest spreads)
+  lot_size: 65                # NIFTY lot from Jan 2026: 65 (was 75); per spec §3
+  strike_step: 50             # NIFTY strike granularity
+  max_spreads_per_session: 4  # hard cap: one position id per session max,
+                              # so repeated execute_option_plan passes
+                              # (startup + live re-scans) can never stack
+                              # the same loss twice (2026-10-09: 8x booking)
+  # Strategy style: "spread" (debit spreads) or "long" (naked ITM longs).
+  # "long" = BUY-only, no SELL legs. Simpler fills, less margin, higher
+  # leverage. Recommended for NIFTY index testing.
+  style: "long"               # spread | long
+  delta_atm: 0.50             # long leg ~ATM (spread mode)
+  delta_otm: 0.30             # short leg ~OTM (spread mode only)
+  delta_long: 0.65            # long-only mode: target delta for ITM strike
+                              # (0.60-0.70 = slightly ITM, best balance of
+                              #  delta vs theta for intraday holds)
+  min_oi: 1000                # skip wing when OI below this (illiquid)
+  max_iv_rank: 80             # rich vol: penalty 0.5 on option rank
+  chain_cache_minutes: 15     # NSE chain TTL intraday
+  # Live-chain request budget.  A persistent ORB signal used to refetch the
+  # full chain every 10s (30 Kite "Too many requests" bursts and 1,021 NSE
+  # fallbacks on 2026-11-20).  Quote only the nearest expiries and a bounded
+  # strike band around spot; the planner never selects a far wing anyway.
+  chain_max_expiries: 2       # nearest N expiries for Zerodha/NSE live fetch
+  chain_strike_band_pct: 0.10 # +/-10% of spot for Zerodha chain quotes
+  zerodha_quote_batch_size: 100   # contracts per Kite quote() call
+  zerodha_quote_spacing_seconds: 0.25  # minimum gap between Kite quote calls
+  nse_max_expiries: 2         # nearest N expiries requested from NSE
+  nse_cookie_ttl_seconds: 600 # reuse the warmed NSE session for 10 minutes
+  risk_free_rate: 0.065       # BS fallback only
+  max_premium_pct: 5.0        # skip when premium > 5% of spot (junk)
+  expiry_preference: "weekly" # weekly tactical + monthly swing (both swept)
+  paper_only: true            # live Kite place_order stays OFF until proven
+  # Fill realism (spec §6): BUY at ask, SELL at bid, plus slippage.
+  fill_model: "bidask"        # mid | bidask  (mid = legacy, bidask = execution-realistic)
+  slippage_ticks: 0.5         # extra slippage per leg in ticks (1 tick = 0.05)
+  brokerage_per_order: 20     # Rs per order leg (broker sheet rate)
+  stt_rate_sold: 0.0015       # STT 0.15% of premium on sold legs (from 2026-04-01 per spec §3)
+
+timeframes:
+  default: "15m"
+  available:
+    - "1m"
+    - "5m"
+    - "15m"
+    - "1h"
+    - "1d"
+
+data_fetcher:
+  source: "yfinance"              # yfinance | alpha_vantage
+  # History depth per timeframe. yfinance caps intraday history at ~60 days,
+  # so one "2y" setting breaks every 15m/5m/1m fetch with "range must be
+  # within the last 60 days". Daily scans need 2y for the 200-bar SMA;
+  # intraday scans take the longest window yfinance allows.
+  history_period: "2y"            # default for daily and slower bars
+  intraday_history_period: "59d"  # used for 1m/5m/15m/30m/1h bars
+  max_retries: 3
+  retry_backoff_base: 2           # exponential backoff base (seconds)
+  request_timeout: 30
+
+screenshot_analyzer:
+  vision_model: "openai"          # openai | gemini | local
+  openai_model: "gpt-4o"
+  gemini_model: "gemini-1.5-pro"
+  max_tokens: 1500
+  price_deviation_threshold: 1.0  # % — warn if screenshot price deviates more
+
+indicators:
+  trend:
+    sma_periods: [9, 21, 50, 200]
+    ema_periods: [9, 21, 50, 200]
+    macd:
+      fast: 12
+      slow: 26
+      signal: 9
+  momentum:
+    rsi:
+      period: 14
+      overbought: 70
+      oversold: 30
+    stochastic:
+      k_period: 14
+      d_period: 3
+      overbought: 80
+      oversold: 20
+  volatility:
+    bollinger:
+      period: 20
+      std_dev: 2
+    atr:
+      period: 14
+    iv_rank:
+      enabled: true
+      lookback: 252          # 1y HV percentile; gate entries when rich
+      max_iv_rank: 80        # block entries when IV-rank > 80 (overpriced vol)
+      shadow_log: true       # log what would've traded without gating
+  volume:
+    vwap: true
+    obv: true
+
+sentiment:
+  enabled: true
+  model: "vader"                  # vader | finbert
+  sources:
+    newsapi:
+      enabled: true
+      max_articles: 10
+      max_age_hours: 24
+    reddit:
+      enabled: false
+      subreddits: ["IndianStreetBets", "wallstreetbets"]
+      max_posts: 20
+    finnhub:
+      enabled: false
+  source_weights:
+    newsapi: 0.8
+    reddit: 0.4
+    finnhub: 0.7
+  recency_decay: 0.1              # weight decay per hour of age
+  cache_ttl_minutes: 15
+
+signal_engine:
+  weights:
+    technical: 0.55
+    sentiment: 0.15
+    screenshot_chart: 0.30
+  min_confirmations: 3
+  conflict_threshold: 0.4
+  buy_threshold: 0.3
+  sell_threshold: -0.3
+  trend_filter:
+    enabled: true
+    sma_period: 200
+  # Entry strategy validated out-of-sample on DAILY bars across 15 NSE large
+  # caps (5y): pullback entries in uptrends, stop below the swing low,
+  # 1.5R target. An intraday (15m, 50/20) variant was built by analogy and
+  # TESTED on 60d of 15m bars — every 15m config failed out-of-sample
+  # (train PF 0.4-0.8, test PF 0.04-0.55; evidence:
+  # scripts/validation_intraday.json). The intraday gate is therefore
+  # disabled: 15m scans report HOLD with the reason. Only "daily" trades.
+  entry_strategy: "pullback"
+  entry_variant: "daily"       # intraday variant FAILED validation; keep daily
+  pullback:
+    trend_sma: 200            # validated daily windows
+    pullback_sma: 50
+    require_macd_turn: true
+    require_rsi_below: 0   # 0 disables the RSI filter (tested: hurt expectancy)
+
+risk_management:
+  capital: 500000            # matches MegaBull's Rs5L virtual account;
+                             # 1.5%/trade + 20% exposure cap scale from this.
+  risk_per_trade_pct: 1.5
+  stop_loss:
+    method: "swing"
+    swing_buffer_pct: 0.25
+    atr_multiplier: 3.5
+    percentage: 3.0
+    min_stop_distance_pct: 1.0
+  take_profit:
+    min_risk_reward: 1.5         # measured config: all 21-day session
+                                # replays ran at 1.5R. 2.0R is untested here.
+  trailing_stop:
+    enabled: false
+    method: "atr"
+    atr_multiplier: 3.0
+    percentage: 2.0
+  max_daily_loss_pct: 5.0
+  max_open_positions: 5
+  max_exposure_per_symbol_pct: 20
+  max_exposure_per_sector_pct: 40
+  # Active Manager logic — Ladder (Phase 1: T1=0.8R 50%+BE; Phase 2:
+  # T2=1.5R 30%+trail, T3=2.5R runner — shadow-logged until sweep validates).
+  # T1at0.8R fixed the "355 mins flat to EOD" ghost — T2/T3 are measured
+  # before acting (enable_ladder_phase2 flips live). Keep partial_* as
+  # legacy aliases so digest/backtest stay readable.
+  breakeven_at_r: 0.8
+  partial_at_r: 0.8
+  partial_fraction: 0.5
+  ladder:
+    enabled_phase2: false             # shadow-log T2/T3; sweep must win first
+    t1_at_r: 0.8                      # T1: 50% + breakeven (risk-free)
+    t2_at_r: 1.5                      # T2: 30% scale + trail
+    t3_at_r: 2.5                      # T3: remaining runner
+    t1_fraction: 0.5
+    t2_fraction: 0.30                  # 30% of original at T2
+    trailing_after_t2:
+      method: "atr"
+      atr_multiplier: 3.0
+  resistance_atr: 1.0
+  resistance_rank_penalty: 0.5
+
+backtesting:
+  start_date: "2026-01-01"
+  end_date: "2026-10-01"
+  initial_capital: 500000
+  commission_pct: 0.03            # brokerage commission %
+  slippage_pct: 0.05
+
+alerts:
+  telegram:
+    enabled: true
+    bot_token_env: "TELEGRAM_BOT_TOKEN"
+    chat_id_env: "TELEGRAM_CHAT_ID"
+    # Open broadcast: anyone who taps /start in the bot is appended here
+    # and gets every alert. .env single ID stays as seed/fallback.
+    subscriber_file: "output/subscribers.json"
+    # New options bot (intraday alerts stay on the old bot above).
+    # Create TELEGRAM_OPTIONS_BOT_TOKEN/CHAT_ID in GitHub Secrets; on
+    # local dev it falls back to the old bot when absent.
+    options:
+      enabled: true
+      bot_token_env: "TELEGRAM_OPTIONS_BOT_TOKEN"
+      chat_id_env: "TELEGRAM_OPTIONS_CHAT_ID"
+      subscriber_file: "output/subscribers_options.json"
+  email:
+    enabled: false
+    smtp_server: "smtp.gmail.com"
+    smtp_port: 587
+    sender_env: "EMAIL_SENDER"
+    password_env: "EMAIL_PASSWORD"
+    recipient_env: "EMAIL_RECIPIENT"

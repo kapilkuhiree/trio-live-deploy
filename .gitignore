@@ -1,0 +1,13 @@
+﻿*.pyc
+__pycache__/
+.pytest_cache/
+.pytest-tmp/
+.venv/
+.env
+output/
+runtime/
+logs/
+archive/
+*.log
+*.bak
+offline_*.txt

@@ -1,0 +1,12 @@
+﻿[Unit]
+Description=Run TRIO live session on weekdays (fires run_daily; it no-ops on holidays)
+
+[Timer]
+# 09:10 IST, Monday-Friday. run_daily.py itself also checks the trading calendar.
+OnCalendar=Mon..Fri *-*-* 09:10:00
+Persistent=false
+AccuracySec=30s
+Unit=trio-live.service
+
+[Install]
+WantedBy=timers.target

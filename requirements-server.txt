@@ -1,0 +1,36 @@
+# TRIO — server/CI requirements (GitHub Actions)
+# Slim set: no torch/transformers/openai/PIL/matplotlib. VADER is the
+# default sentiment model and needs no heavy runtime.
+# ============================================================================
+
+# Core
+PyYAML>=6.0
+python-dotenv>=1.0.0
+
+# Data
+yfinance>=0.2.30
+pandas>=2.0.0
+numpy>=1.24.0
+
+# Technical indicators
+# pandas-ta 0.3.14b1 has no Python 3.11 wheel; unneeded anyway — indicators.py
+# uses only pandas/numpy. ta 0.11 still pins old numpy, so both are optional.
+# The full local requirement is requirements.txt; on the runner:
+#ta>=0.11.0
+
+# Sentiment (VADER)
+vaderSentiment>=3.3.2
+
+# HTTP (broker + alerts + news)
+requests>=2.31.0
+feedparser>=6.0.0
+kiteconnect>=5.0.1
+
+# Vision model backends
+openai>=1.40.0
+google-generativeai>=0.8.0
+Pillow>=10.0.0
+
+# Dashboard and CI smoke checks
+Flask>=3.0
+pytest>=8.0

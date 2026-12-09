@@ -1,0 +1,29 @@
+﻿# Morning checklist (2 minutes, every trading day)
+1. Start the server / make sure it is up (VPS should already be up).
+2. Refresh Kite token (expires daily):
+     cd /opt/trio
+     .venv/bin/python scripts/kite_token_refresh.py
+   (open the printed URL on your phone/laptop, log in + TOTP, paste request_token)
+3. Confirm preflight is green:
+     bash deploy/start_live_daily.sh --preflight-only
+   It must NOT print BLOCKED / BELOW FLOOR / FAILED / MISSING.
+4. If using the systemd timer: nothing else to do - it fires at 09:10 IST Mon-Fri.
+   If running manually:
+     bash deploy/start_live_daily.sh --live
+5. Watch the first 5 minutes:
+     tail -f output/session_$(TZ=Asia/Kolkata date +%F)_server.log
+6. Confirm only ONE host is running (never laptop + server the same day).
+
+# If something goes wrong
+- "IP (...) is not allowed"  -> whitelist current server IP in Kite console.
+- "token ... invalid"        -> re-run kite_token_refresh.py.
+- "BELOW FLOOR"              -> fund the account or lower floor intentionally (not advised).
+- Session died mid-trade     -> DO NOT start fresh. Resume:
+     .venv/bin/python scripts/weekday_live.py --resume --weekday-live $(TZ=Asia/Kolkata date +%F) --confirm WEEKDAY-LIVE
+  or flatten:
+     .venv/bin/python scripts/weekday_live.py --flatten
+
+# What "runs daily" actually means
+- The timer + run_daily.py handle DATE and HOLIDAYS automatically.
+- The token is MANUAL by design. Preflight fails closed without it.
+- So: automatic schedule, manual 2-minute token step, safe fail-closed.

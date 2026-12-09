@@ -1,0 +1,33 @@
+﻿[Unit]
+Description=TRIO live options session (weekday ORB, Zerodha)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=trio
+Group=trio
+WorkingDirectory=/opt/trio
+# Put secrets in /opt/trio/.env (mode 600). This file only holds non-secrets.
+EnvironmentFile=-/etc/trio-live.env
+Environment=PYTHONIOENCODING=utf-8
+Environment=TRIO_MARKET_DATA_PROVIDER=zerodha
+Environment=TRADING_MODE=options_intraday
+Environment=TRIO_OPTIONS_SCAN_UNDERLYINGS=NIFTY
+Environment=TZ=Asia/Kolkata
+Environment=TRIO_OPTIONS_INTRADAY_STATE_PATH=/opt/trio/runtime/live_state.json
+# run_daily.py computes today's IST date and exits quietly on holidays/weekends.
+# It only places real orders because --live is passed below. Remove --live to make
+# this service preflight-only (safe).
+ExecStart=/opt/trio/.venv/bin/python -u /opt/trio/deploy/run_daily.py --live --underlyings NIFTY --interval 10
+# SIGINT gives the runner a chance to flatten on clean stop.
+KillSignal=SIGINT
+TimeoutStopSec=120
+Restart=on-failure
+RestartSec=30
+# Hardening (light; keep network access for Kite).
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
