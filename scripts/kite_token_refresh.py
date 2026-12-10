@@ -103,10 +103,19 @@ def main() -> int:
 
     backup = ENV_PATH.parent / (ENV_PATH.name + ".bak")
     shutil.copyfile(ENV_PATH, backup)
+    # The backup holds the same secrets: never leave it world-readable.
+    try:
+        os.chmod(backup, 0o600)
+    except OSError:
+        pass
     ENV_PATH.write_text(_write_access_token(text, access_token),
                         encoding="utf-8")
+    try:
+        os.chmod(ENV_PATH, 0o600)
+    except OSError:
+        pass
     print(f"3) access token updated in {ENV_PATH.name} "
-          f"(backup: {backup.name})")
+          f"(backup: {backup.name}, mode 600)")
 
     kite.set_access_token(access_token)
     try:
