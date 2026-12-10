@@ -1,0 +1,38 @@
+[Unit]
+Description=TRIO ops agent - Telegram operator assistant
+Documentation=file:/opt/trio-agent/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=agent
+Group=agent
+WorkingDirectory=/opt/trio-agent
+EnvironmentFile=/etc/trio-agent/agent.env
+ExecStart=/usr/bin/python3 -u -m trio_agent serve
+Restart=always
+RestartSec=10
+TimeoutStopSec=25
+
+# Note: NoNewPrivileges and ProtectSystem are deliberately NOT set.  The tool
+# layer elevates through /etc/sudoers.d/trio-agent, which lists exactly five
+# binaries; both options would block that and are the only reason they are off.
+PrivateTmp=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=512M
+TasksMax=80
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=trio-agent
+
+[Install]
+WantedBy=multi-user.target

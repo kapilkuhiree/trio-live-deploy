@@ -1,0 +1,78 @@
+{
+  "_comment": "Priority order. A provider whose key_env is empty is skipped, so adding the key in /etc/trio-agent/agent.env is the only step needed to enable one. key_optional=true means the endpoint accepts anonymous calls.",
+  "providers": [
+    {
+      "name": "nvidia",
+      "kind": "openai",
+      "base": "https://integrate.api.nvidia.com/v1",
+      "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "key_env": "NVIDIA_API_KEY",
+      "daily": 1000,
+      "_note": "free: 40 req/min, no published daily cap. Ultra 550B for hard reasoning: nvidia/nemotron-3-ultra-550b-a55b"
+    },
+    {
+      "name": "groq",
+      "kind": "openai",
+      "base": "https://api.groq.com/openai/v1",
+      "model": "llama-3.3-70b-versatile",
+      "key_env": "GROQ_API_KEY",
+      "daily": 900,
+      "_note": "fastest tokens/sec of the free tiers"
+    },
+    {
+      "name": "gemini",
+      "kind": "gemini",
+      "model": "gemini-3.5-flash",
+      "fallback_models": ["gemini-2.5-flash", "gemini-flash-latest", "gemini-1.5-flash"],
+      "key_env": "GEMINI_API_KEY",
+      "daily": 900,
+      "_note": "keep: the only vision model, used by the chart screenshot path"
+    },
+    {
+      "name": "sambanova",
+      "kind": "openai",
+      "base": "https://api.sambanova.ai/v1",
+      "model": "gpt-oss-120b",
+      "key_env": "SAMBANOVA_API_KEY",
+      "daily": 500,
+      "_note": "also serves GLM-5.3, MiniMax-M3.1-Flash, gemma-4-31B-it"
+    },
+    {
+      "name": "cerebras",
+      "kind": "openai",
+      "base": "https://api.cerebras.ai/v1",
+      "model": "gpt-oss-120b",
+      "key_env": "CEREBRAS_API_KEY",
+      "daily": 500,
+      "_note": "fastest hardware; free tier is token-based"
+    },
+    {
+      "name": "opencode-zen",
+      "kind": "openai",
+      "base": "https://opencode.ai/zen/v1",
+      "model": "deepseek-v4.1-flash-free",
+      "key_env": "OPENCODE_ZEN_API_KEY",
+      "daily": 200,
+      "_note": "11 free models (nemotron-3.5-lightning-free, mimo-v2.6-flash-free ...); the anonymous free pool is shared and often exhausted"
+    },
+    {
+      "name": "openrouter",
+      "kind": "openai",
+      "base": "https://openrouter.ai/api/v1",
+      "model": "meta-llama/llama-3.3-70b-instruct:free",
+      "key_env": "OPENROUTER_API_KEY",
+      "daily": 40,
+      "_note": "last configured resort; ~50 req/day on free models"
+    },
+    {
+      "name": "pollinations",
+      "kind": "openai",
+      "base": "https://text.pollinations.ai/openai",
+      "model": "openai-fast",
+      "key_env": "POLLINATIONS_API_KEY",
+      "key_optional": true,
+      "daily": 50,
+      "_note": "keyless emergency fallback - works with no signup at all"
+    }
+  ]
+}
