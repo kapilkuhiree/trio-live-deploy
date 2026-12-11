@@ -111,27 +111,40 @@ class LLM:
     def _openai(self, prov, messages, max_tokens, temperature) -> str:
         base = prov["base"].rstrip("/")
         url = f"{base}/chat/completions"
-        payload = {
+        payload: Dict[str, Any] = {
             "model": prov["model"],
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
+        # Reasoning models spend the token budget thinking before they write
+        # the answer, so a 700-token cap can return content=null with the
+        # whole reply inside reasoning_content.  Give them room.
+        if prov.get("reasoning"):
+            payload["max_tokens"] = max(max_tokens * 4, 900)
+        payload.update(prov.get("extra_payload") or {})
         headers = {"Authorization": f"Bearer {prov['api_key']}"}
         if "openrouter" in base:
             headers["HTTP-Referer"] = "https://trio.local"
             headers["X-Title"] = "TRIO agent"
         try:
-            body = _post_json(url, payload, headers=headers, timeout=60)
+            body = _post_json(url, payload, headers=headers, timeout=90)
         except urllib.error.HTTPError as exc:
             detail = _read_err(exc)
             if exc.code == 404:
                 raise _ModelGone(f"model {prov.get('model')} unavailable")
             raise LLMError(f"HTTP {exc.code}: {detail}")
         try:
-            return body["choices"][0]["message"]["content"] or ""
+            message = body["choices"][0]["message"]
         except (KeyError, IndexError):
             raise LLMError(f"unexpected reply: {str(body)[:200]}")
+        text = (message.get("content") or "").strip()
+        if not text:
+            # Nemotron/DeepSeek-style reasoners put the only text here when
+            # they hit the cap mid-thought.  Better a messy answer than none.
+            text = (message.get("reasoning_content")
+                    or message.get("reasoning") or "").strip()
+        return text
 
 
 class _ModelGone(LLMError):
@@ -174,11 +187,10 @@ def _dedupe(items: List[str]) -> List[str]:
 
 
 def limits(providers: List[Dict[str, Any]]) -> None:
-    """Print the provider's own rate-limit headers - the only truth that counts.
+    """Print the provider's own rate-limit headers where it publishes them.
 
-    NVIDIA/OpenAI-compatible endpoints return x-ratelimit-* on every call, so
-    after the first successful request we know the real cap instead of relying
-    on blog posts.  Failures still print whatever headers came back.
+    Groq/Cerebras/OpenRouter return x-ratelimit-*; NVIDIA and Pollinations
+    return none, so "no headers" is information too, not a failure.
     """
     if not providers:
         print("no providers configured (set an API key in agent.env)")

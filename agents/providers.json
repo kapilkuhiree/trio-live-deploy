@@ -8,7 +8,8 @@
       "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
       "key_env": "NVIDIA_API_KEY",
       "daily": 1000,
-      "_note": "free: 40 req/min, no published daily cap. Ultra 550B for hard reasoning: nvidia/nemotron-3-ultra-550b-a55b"
+      "extra_payload": {"chat_template_kwargs": {"enable_thinking": false}},
+      "_note": "free: 40 req/min, no published daily cap. Thinking is switched OFF for chat (0.8s vs 22s); the research loop can flip it back on per call. Hard-reasoning model: nvidia/nemotron-3-ultra-550b-a55b"
     },
     {
       "name": "groq",

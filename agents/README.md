@@ -115,6 +115,12 @@ openrouter  OPENROUTER_API_KEY   openrouter.ai      ~50/day on free models
 pollinations (no key needed)     text.pollinations.ai  last-resort fallback
 ```
 
+Nemotron models think before they answer, which costs 20+ seconds and can
+return an empty `content` when the token cap lands mid-thought. `provider.json`
+therefore ships `chat_template_kwargs.enable_thinking=false` on the NVIDIA
+entry: chat answers come back in under a second. The nightly research loop
+turns thinking back on per call, where latency does not matter.
+
 The chain in `providers.json` is tried in order; a provider that returns 429,
 5xx or has spent its daily budget is skipped and the next one is used. Verify
 with:

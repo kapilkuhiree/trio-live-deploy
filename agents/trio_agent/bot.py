@@ -459,7 +459,13 @@ def parse_call(reply: str):
     """Extract {"tool":..,"args":..} from a model reply, or None for chat."""
     text = (reply or "").strip()
     if not text.startswith("{"):
-        return None
+        # Reasoning models often prepend a sentence ("Sure, I'll check ...").
+        # Only keep looking when the literal tool-call shape is present, so a
+        # normal prose answer that happens to quote JSON stays prose.
+        idx = text.find('{"tool"')
+        if idx < 0:
+            return None
+        text = text[idx:]
     obj = _loads_loose(text)
     if not isinstance(obj, dict) or "tool" not in obj:
         return None
