@@ -90,7 +90,7 @@ fi
 # rather than a documentation hunt.
 for kv in NVIDIA_API_KEY= GROQ_API_KEY= GEMINI_API_KEY= SAMBANOVA_API_KEY= \
           CEREBRAS_API_KEY= OPENCODE_ZEN_API_KEY= OPENROUTER_API_KEY= \
-          POLLINATIONS_API_KEY=; do
+          POLLINATIONS_API_KEY= TAVILY_API_KEY= SERPER_API_KEY=; do
   key=${kv%%=*}
   grep -qE "^[[:space:]]*${key}=" "$CONF/agent.env" || printf '%s\n' "$kv" >> "$CONF/agent.env"
 done
@@ -121,6 +121,8 @@ case "$name" in
   openrouter)   var=OPENROUTER_API_KEY ;;
   opencode|zen) var=OPENCODE_ZEN_API_KEY ;;
   pollinations) var=POLLINATIONS_API_KEY ;;
+  tavily)       var=TAVILY_API_KEY ;;
+  serper)       var=SERPER_API_KEY ;;
   bot)          var=TRIO_AGENT_BOT_TOKEN ;;
   chat)         var=TRIO_AGENT_CHAT_ID ;;
   list|"")
@@ -128,7 +130,8 @@ case "$name" in
     for pair in nvidia:NVIDIA_API_KEY gemini:GEMINI_API_KEY groq:GROQ_API_KEY \
                 sambanova:SAMBANOVA_API_KEY cerebras:CEREBRAS_API_KEY \
                 openrouter:OPENROUTER_API_KEY opencode:OPENCODE_ZEN_API_KEY \
-                pollinations:POLLINATIONS_API_KEY bot:TRIO_AGENT_BOT_TOKEN \
+                pollinations:POLLINATIONS_API_KEY tavily:TAVILY_API_KEY \
+                serper:SERPER_API_KEY bot:TRIO_AGENT_BOT_TOKEN \
                 chat:TRIO_AGENT_CHAT_ID; do
       p=${pair%%:*}; v=${pair##*:}
       val=$(awk -F= -v k="$v" '$1==k {print substr($0, index($0,"=")+1)}' "$F")
@@ -137,7 +140,7 @@ case "$name" in
     done
     exit 0 ;;
   *)
-    echo "unknown provider '$name'"; echo "use: nvidia gemini groq sambanova cerebras openrouter opencode pollinations bot chat list"
+    echo "unknown provider '$name'"; echo "use: nvidia gemini groq sambanova cerebras openrouter opencode pollinations tavily serper bot chat list"
     exit 2 ;;
 esac
 
@@ -218,7 +221,7 @@ cat > "$SUDOERS.tmp" <<'RULES'
 # Anything else in the app directory is unreachable from the agent user.
 Cmnd_Alias TRIO_READ = /opt/trio/bin/trio-status, /opt/trio/bin/trio-logs, \
                        /opt/trio/bin/trio-read, /opt/trio/bin/trio-help, \
-                       /opt/trio/bin/trio-dryrun
+                       /opt/trio/bin/trio-dryrun, /opt/trio/bin/trio-research
 Cmnd_Alias TRIO_ACT  = /opt/trio/bin/trio-flatten, /opt/trio/bin/trio-live-on, \
                        /opt/trio/bin/trio-live-off, /opt/trio/bin/trio-probe, \
                        /opt/trio/bin/trio-timer

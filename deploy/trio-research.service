@@ -1,0 +1,24 @@
+[Unit]
+Description=TRIO research lab sweep (read-only, after the trading window)
+Documentation=file:/opt/trio/research/leaderboard.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=trio
+Group=trio
+WorkingDirectory=/opt/trio
+Environment=TZ=Asia/Kolkata
+Environment=PYTHONIOENCODING=utf-8
+Environment=TRIO_RESEARCH_HOME=/opt/trio/research
+# Belt and braces: the timer fires at 16:05, and this refuses any manual start
+# that would run during market hours.
+ExecCondition=/opt/trio/bin/trio-research-window
+ExecStart=/opt/trio/bin/trio-research sweep --symbol NIFTY --templates all --configs 400
+ExecStart=/opt/trio/bin/trio-research verify --symbol NIFTY --top 5
+Nice=15
+CPUWeight=50
+IOSchedulingClass=idle
+# Type=oneshot has no RuntimeMaxSec; this is the 8-hour cap.
+TimeoutStartSec=28800

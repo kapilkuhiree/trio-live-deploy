@@ -1,0 +1,13 @@
+[Unit]
+Description=Run the TRIO research lab after the trading window (Mon-Fri 16:05 IST)
+
+[Timer]
+OnCalendar=Mon..Fri 16:05
+AccuracySec=1min
+# Do not fire a stale 16:05 job at 03:00 after downtime: a sweep on yesterday's
+# data is useless.
+Persistent=false
+Unit=trio-research.service
+
+[Install]
+WantedBy=timers.target

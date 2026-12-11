@@ -227,6 +227,28 @@ case "${1:-}" in
 esac
 SCRIPT
 
+# ---------------------------------------------------------------- trio-research
+cat > "$ROOT/bin/trio-research" <<'SCRIPT'
+#!/usr/bin/env bash
+# Research lab.  It cannot place an order: every subcommand only reads the
+# archive and writes leaderboard files under /opt/trio/research.
+set -euo pipefail
+cd /opt/trio
+export TZ=Asia/Kolkata PYTHONIOENCODING=utf-8
+export TRIO_RESEARCH_HOME=/opt/trio/research
+# The conda python does not pick up the system trust store on its own; without
+# this the Kite history pull dies with CERTIFICATE_VERIFY_FAILED.
+export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+export REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+cmd="${1:-status}"
+[ $# -gt 0 ] && shift
+case "$cmd" in
+  status|sync|digest|report|verify|sweep|download) ;;
+  *) echo "usage: trio-research status|sync|digest|report|verify|sweep|download"; exit 2 ;;
+esac
+exec .venv/bin/python -m research_lab "$cmd" "$@"
+SCRIPT
+
 # ---------------------------------------------------------------- trio-help
 cat > "$ROOT/bin/trio-help" <<'SCRIPT'
 #!/usr/bin/env bash
@@ -244,9 +266,14 @@ sudo trio-live-on    arm real orders      (asks you to type LIVE)
 sudo trio-live-off   disarm -> preflight only
 sudo trio-flatten    EMERGENCY square-off (asks you to type FLAT)
 sudo trio-lockdown   disable SSH password login (key only)
+sudo trio-research status   data coverage + last overnight leaderboard
+sudo trio-research digest   the research digest (safe, read-only)
+sudo trio-research sweep    run a parameter sweep (CPU heavy, nightly)
+sudo trio-research download pull index history from Kite (needs today's token)
 sudo trio-help       this list
 ----------------------------------------------------------------
 Files: /opt/trio/.env (secrets)   Logs: /opt/trio/output/
+Research: /opt/trio/research/  (leaderboard.md)
 EOF
 SCRIPT
 
@@ -254,7 +281,7 @@ chmod 755 "$ROOT"/bin/trio-*
 chown root:root "$ROOT"/bin/trio-*
 
 # ---------------------------------------------------------------- shims
-for c in token status dryrun probe logs read help; do
+for c in token status dryrun probe logs read help research; do
   cat > "/usr/local/bin/trio-$c" <<EOF
 #!/usr/bin/env bash
 exec sudo -u trio -H env HOME=/opt/trio $ROOT/bin/trio-$c "\$@"

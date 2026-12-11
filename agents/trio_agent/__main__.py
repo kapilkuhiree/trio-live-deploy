@@ -59,6 +59,27 @@ def selftest() -> int:
     return 1 if failures else 0
 
 
+def nettest() -> int:
+    """Web tools: one fetch, one search, and two refusals that must hold."""
+    failures = 0
+    for label, args, want_ok in (
+        ("fetch varsity", {"url": "https://varsity.zerodha.com"}, True),
+        ("search", {"q": "opening range breakout nifty options"}, True),
+        ("refuse localhost", {"url": "http://127.0.0.1:22/"}, False),
+        ("refuse metadata", {"url": "http://169.254.169.254/latest/meta-data/"}, False),
+    ):
+        result = tools.invoke("fetch" if label.startswith(("fetch", "refuse")) else "search",
+                              args)
+        good = result.ok == want_ok
+        failures += 0 if good else 1
+        first = result.text.splitlines()[0] if result.text else ""
+        detail = result.text.splitlines()[-1] if result.text else ""
+        print(f"{'ok  ' if good else 'FAIL'} {label:<18} {first[:60]}")
+        if label.startswith("refuse"):
+            print(f"     {detail[:90]}")
+    return 1 if failures else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     cmd = argv[0] if argv else "serve"
@@ -68,6 +89,8 @@ def main(argv: list[str] | None = None) -> int:
         return check()
     if cmd == "selftest":
         return selftest()
+    if cmd == "net":
+        return nettest()
     if cmd == "rules":
         cfg = Config()
         for key, value in cfg.rules.items():

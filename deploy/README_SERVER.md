@@ -46,3 +46,25 @@
 #        .venv/bin/python scripts/weekday_live.py --resume --weekday-live $(date -I) --confirm WEEKDAY-LIVE
 #   - To flatten manually:
 #        .venv/bin/python scripts/weekday_live.py --flatten
+#
+# Operator shims (install once, then use short commands from a phone)
+#   sudo bash deploy/install_trio_tools.sh    -> /opt/trio/bin/trio-* + /usr/local/bin shims
+#   sudo bash deploy/install_trio_agent.sh    -> Telegram ops agent (trio-agent.service)
+#   sudo bash deploy/install_trio_research.sh -> overnight research lab timers
+#
+# Research lab (read-only: it cannot place, modify or cancel an order)
+#   data : /opt/trio/research/{index,options_slim,options_analytics}.sqlite3
+#   code : /opt/trio/research_lab  (runs on /opt/trio/.venv/bin/python)
+#   out  : /opt/trio/research/leaderboard.md + leaderboard.json
+#   cmd  : sudo trio-research status | digest | verify NIFTY | sweep | download
+#   timer: trio-research.timer        Mon-Fri 16:05  sweep --configs 400 + verify
+#          trio-research-digest.timer Mon-Fri 23:30  Telegram digest
+#   guard: /opt/trio/bin/trio-research-window refuses any start before 16:00 IST,
+#          so a manual `systemctl start` during market hours is a no-op.
+#   Note : the sweep needs the index history (`trio-research download`), which
+#          needs a live Kite token. No token = old data, clearly reported.
+#
+# The research verdict is evidence, not a signal. A row only becomes a
+# candidate after 100+ dev trades, stable folds, a frozen holdout, a drawdown
+# cap, AND a real-premium re-run with stress. Anything less prints
+# "insufficient evidence" on purpose.

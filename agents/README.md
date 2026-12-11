@@ -134,6 +134,38 @@ Do not create several accounts on one provider to multiply a free quota — that
 breaks their terms and the keys get revoked mid-session. Use different
 providers instead.
 
+## Web access (read-only)
+
+Two tools, no shell:
+
+```bash
+/search opening range breakout nifty options     # or the model calls search itself
+/fetch https://varsity.zerodha.com               # any http(s) URL, returned as text
+```
+
+`fetch` needs no key and works on most sites from this box (verified:
+varsity.zerodha.com, blog.quantinsti.com, github.com, arxiv.org,
+economictimes.indiatimes.com, moneycontrol.com, tradingview.com).
+Investopedia, nseindia.com and similar return 402/403 to datacenter IPs — the
+tool says so instead of pretending.
+
+`search` needs a key. Every keyless engine was tested from this server and all
+of them block it: Google and Yandex serve JS walls, DuckDuckGo 202,
+Bing returns unrelated junk, Brave/Ecosia/Startpage/SearXNG return 429 or an
+anti-bot challenge. So use a free key, either one:
+
+```bash
+sudo trio-agent-key tavily    # tavily.com     1000 searches/month, no card
+sudo trio-agent-key serper    # serper.dev     2500 free queries (Google results)
+```
+
+Without a key, `search` falls back to Wikipedia and says so plainly.
+
+Safety: `fetch` refuses non-http(s) schemes, ports other than 80/443, hosts that
+resolve to private/loopback/link-local addresses (metadata service, internal
+services) and `*.local` / `*.internal` names. The agent runs as `agent`, so a
+fetch cannot read `/opt/trio` secrets either.
+
 ## Daily budget and rate limits
 
 `/rules` shows the live values; `/set max_llm_calls_per_day 500` changes one.

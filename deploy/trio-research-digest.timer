@@ -1,0 +1,11 @@
+[Unit]
+Description=Send the TRIO research digest after the overnight job (Mon-Fri 23:30 IST)
+
+[Timer]
+OnCalendar=Mon..Fri 23:30
+AccuracySec=5min
+Persistent=false
+Unit=trio-research-digest.service
+
+[Install]
+WantedBy=timers.target

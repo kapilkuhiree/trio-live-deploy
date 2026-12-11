@@ -6,10 +6,13 @@ from /etc/sudoers.d/trio-agent, which lists exactly these binaries.
 """
 from __future__ import annotations
 
+import re
 import subprocess
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from . import web
 
 BIN = "/opt/trio/bin"
 RO = "trio"      # read-only scripts run as the unprivileged app user
@@ -34,11 +37,14 @@ class Tool:
     tier: str
     timeout: int
     user: str
-    argv: Callable[[Dict[str, Any]], List[str]]
+    argv: Optional[Callable[[Dict[str, Any]], List[str]]] = None
     args_help: str = ""
     # Long by nature (a full market scan).  Runs in the background so /flatten
     # can never queue behind it.  Everything else answers inline.
     background: bool = False
+    # In-process tool: runs as the agent user, no sudo, no subprocess.  Used
+    # for things that do not belong in the sudoers surface (web read).
+    local: Optional[Callable[[Dict[str, Any]], str]] = None
     # filled in by the dispatcher so audit rows carry the real command line
     last_argv: List[str] = field(default_factory=list)
 
@@ -97,6 +103,40 @@ def _timer(args: Dict[str, Any]) -> List[str]:
     return _sudo(RW, "trio-timer", state)
 
 
+RESEARCH_SYMBOLS = ("NIFTY", "BANKNIFTY")
+RESEARCH_MODES = ("status", "digest", "verify", "sync")
+
+
+def _symbol(args: Dict[str, Any]) -> str:
+    symbol = str(args.get("symbol", "NIFTY")).upper().strip()
+    if symbol not in RESEARCH_SYMBOLS:
+        raise ValueError(f"symbol must be one of {', '.join(RESEARCH_SYMBOLS)}")
+    return symbol
+
+
+def _research(args: Dict[str, Any]) -> List[str]:
+    mode = str(args.get("mode", "status")).lower().strip()
+    if mode not in RESEARCH_MODES:
+        raise ValueError(f"mode must be one of {', '.join(RESEARCH_MODES)}")
+    argv = [mode]
+    if mode == "verify":
+        argv += ["--symbol", _symbol(args)]
+    return _sudo(RO, "trio-research", *argv)
+
+
+def _sweep(args: Dict[str, Any]) -> List[str]:
+    symbol = _symbol(args)
+    templates = str(args.get("templates", "all")).lower().strip()
+    if not re.fullmatch(r"[a-z_]+(,[a-z_]+)*", templates):
+        raise ValueError("templates must look like all, orb, or orb,range_fade")
+    configs = args.get("configs", 150)
+    if isinstance(configs, bool) or not isinstance(configs, int):
+        raise ValueError("configs must be an integer")
+    configs = max(10, min(2000, configs))
+    return _sudo(RO, "trio-research", "sweep", "--symbol", symbol,
+                 "--templates", templates, "--configs", str(configs))
+
+
 TOOLS: Dict[str, Tool] = {t.name: t for t in [
     Tool("status", "server time, timer state, egress IP, armed?, full preflight",
          AUTO, 240, RO, _status),
@@ -118,12 +158,24 @@ TOOLS: Dict[str, Tool] = {t.name: t for t in [
          CONFIRM, 300, RW, _probe, None),
     Tool("timer", "enable or disable the 09:10 weekday timer",
          CONFIRM, 120, RW, _timer, '{"state": "on"}'),
+    Tool("research", "research lab: data status, digest, or verify the best rows on real premiums",
+         AUTO, 300, RO, _research, '{"mode": "digest", "symbol": "NIFTY"}'),
+    Tool("sweep", "run a parameter sweep in the research lab (CPU heavy; never places orders)",
+         CONFIRM, 3600, RO, _sweep,
+         '{"symbol": "NIFTY", "templates": "all", "configs": 150}', True),
+    Tool(name="search", tier=AUTO, timeout=60, user="agent",
+         summary="search the web (Tavily key, else weaker keyless engines)",
+         args_help='{"q": "orb nifty options", "n": 5}', local=web.search),
+    Tool(name="fetch", tier=AUTO, timeout=60, user="agent",
+         summary="fetch one URL and return it as plain text",
+         args_help='{"url": "https://varsity.zerodha.com"}', local=web.fetch),
 ]}
 
 # Tools the language model is allowed to request.  Anything else it names is
 # rejected before execution, so a crafted prompt cannot reach _flatten directly.
 LLM_TOOLS = ("status", "logs", "read", "help", "timer", "arm", "disarm",
-             "flatten", "probe", "dryrun")
+             "flatten", "probe", "dryrun", "search", "fetch", "research",
+             "sweep")
 
 
 class ToolError(RuntimeError):
@@ -154,6 +206,8 @@ def spawn(name: str, args: Optional[Dict[str, Any]], chat_id: str = "") -> Job:
     tool = TOOLS.get(name)
     if tool is None:
         raise ToolError(f"unknown tool {name!r}")
+    if tool.local is not None:
+        raise ToolError(f"{name} runs inline, it cannot be backgrounded")
     argv = tool.argv(args or {})
     tool.last_argv = argv
     proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -180,6 +234,15 @@ def invoke(name: str, args: Optional[Dict[str, Any]] = None, *,
     tool = TOOLS.get(name)
     if tool is None:
         raise ToolError(f"unknown tool {name!r}")
+    if tool.local is not None:
+        started = time.time()
+        try:
+            text = tool.local(args or {})
+        except Exception as exc:                     # noqa: BLE001 - report it
+            took = time.time() - started
+            return Result(False, f"[{name} failed {took:.1f}s]\n{exc}")
+        took = time.time() - started
+        return Result(True, f"[{name} ok {took:.1f}s]\n{text}")
     argv = tool.argv(args or {})
     tool.last_argv = argv
     started = time.time()
@@ -235,4 +298,10 @@ def summarise(name: str, args: Dict[str, Any]) -> str:
         return f"Turn the 09:10 weekday timer {state}."
     if name == "dryrun":
         return "Run a full signal scan for today. No orders are placed (2-5 min)."
+    if name == "sweep":
+        return ("Run a parameter sweep in the research lab. It reads the archive\n"
+                "and writes a leaderboard; it cannot place an order. CPU heavy.")
+    if name == "research":
+        mode = str(args.get("mode", "status")).lower()
+        return f"Research lab: {mode}. Read-only."
     return f"Run {name} {args}"
