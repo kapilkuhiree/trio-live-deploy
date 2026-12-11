@@ -15,6 +15,10 @@ Environment=TRIO_RESEARCH_HOME=/opt/trio/research
 # Belt and braces: the timer fires at 16:05, and this refuses any manual start
 # that would run during market hours.
 ExecCondition=/opt/trio/bin/trio-research-window
+# Step 1: capture today's real premiums (needs a live Kite token).  A failure
+# here must not skip the sweep - old data is still worth a run, and the log
+# says which one happened.
+ExecStartPre=-/opt/trio/bin/trio-archive
 ExecStart=/opt/trio/bin/trio-research sweep --symbol NIFTY --templates all --configs 400
 ExecStart=/opt/trio/bin/trio-research verify --symbol NIFTY --top 5
 Nice=15

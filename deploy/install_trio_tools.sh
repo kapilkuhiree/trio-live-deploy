@@ -243,8 +243,9 @@ export REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 cmd="${1:-status}"
 [ $# -gt 0 ] && shift
 case "$cmd" in
+  capture) exec /opt/trio/bin/trio-archive "${1:-5d}" ;;
   status|sync|digest|report|verify|sweep|download) ;;
-  *) echo "usage: trio-research status|sync|digest|report|verify|sweep|download"; exit 2 ;;
+  *) echo "usage: trio-research status|sync|digest|report|verify|sweep|download|capture"; exit 2 ;;
 esac
 exec .venv/bin/python -m research_lab "$cmd" "$@"
 SCRIPT
@@ -267,6 +268,7 @@ sudo trio-live-off   disarm -> preflight only
 sudo trio-flatten    EMERGENCY square-off (asks you to type FLAT)
 sudo trio-lockdown   disable SSH password login (key only)
 sudo trio-research status   data coverage + last overnight leaderboard
+sudo trio-research capture  save today's real option premiums (needs trio-token)
 sudo trio-research digest   the research digest (safe, read-only)
 sudo trio-research sweep    run a parameter sweep (CPU heavy, nightly)
 sudo trio-research download pull index history from Kite (needs today's token)
