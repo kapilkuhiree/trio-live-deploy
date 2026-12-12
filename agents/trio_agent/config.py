@@ -137,7 +137,10 @@ class Config:
         """Build the fallback chain from providers.json + environment keys.
 
         Providers with no key are skipped, so the bot silently runs in
-        commands-only mode until a key is added.
+        commands-only mode until a key is added.  An entry may list ``key_envs``
+        instead of ``key_env``: each key present becomes its own chain entry
+        with its own quota ledger, so three free-tier Gemini keys really do
+        buy three times the capacity instead of one.
         """
         try:
             raw = json.loads(self.providers_path.read_text(encoding="utf-8"))
@@ -150,15 +153,24 @@ class Config:
             entries = []
 
         chain: List[Dict[str, Any]] = []
+        seen_keys: set = set()
         for entry in entries:
             if not isinstance(entry, dict):
                 continue
-            key = (os.environ.get(entry.get("key_env", ""), "") or "").strip()
-            if not key and not entry.get("key_optional"):
+            env_names = entry.get("key_envs") or [entry.get("key_env", "")]
+            keys = [(os.environ.get(name, "") or "").strip()
+                    for name in env_names if name]
+            keys = [k for k in keys if k and k not in seen_keys]
+            if not keys and not entry.get("key_optional"):
                 continue
-            item = dict(entry)
-            item["api_key"] = key or "none"
-            chain.append(item)
+            for i, key in enumerate(keys or ["none"]):
+                item = dict(entry)
+                item.pop("key_envs", None)
+                if i:
+                    item["name"] = f"{entry['name']}-{i + 1}"
+                item["api_key"] = key
+                chain.append(item)
+                seen_keys.add(key)
         return chain
 
     # ---------------------------------------------------------------- helpers

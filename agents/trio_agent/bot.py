@@ -12,6 +12,7 @@ human, not the process.
 """
 from __future__ import annotations
 
+import base64
 import json
 import signal
 import sys
@@ -173,9 +174,12 @@ class Agent:
             self.tg.send(chat, "Slow down - message limit reached for this hour.")
             return
 
-        self.store.add_msg(chat, "user", text)
+        self.store.add_msg(chat, "user", f"[photo] {text}".strip() if msg.get("photo") else text)
         try:
-            reply = self.handle_text(chat, text)
+            if msg.get("photo"):
+                reply = self.handle_photo(chat, msg["photo"], text)
+            else:
+                reply = self.handle_text(chat, text)
         except Exception as exc:
             traceback.print_exc()
             reply = f"error: {exc}"
@@ -402,7 +406,35 @@ class Agent:
                              f"{job.tool.name} finished.\n{result.text}")
 
     # ------------------------------------------------------------------- LLM
-    def chat(self, chat: str, text: str) -> str:
+    def handle_photo(self, chat: str, file_id: str, caption: str) -> str:
+        """Chart screenshot path: download from Telegram and hand it to the
+        multimodal provider.  This is the one place an image enters the system.
+        """
+        if not self.llm.available:
+            return "The assistant is not configured (no LLM key in agent.env)."
+        try:
+            raw = self.tg.download(file_id)
+        except TelegramError as exc:
+            return f"could not download that image: {exc}"
+        if raw[:8] == b"\x89PNG\r\n\x1a\n":
+            mime = "image/png"
+        elif raw[:4] == b"RIFF":
+            mime = "image/webp"
+        elif raw[:2] == b"\xff\xd8":
+            mime = "image/jpeg"
+        else:
+            mime = "image/jpeg"
+        image = {"mimeType": mime, "data": base64.b64encode(raw).decode()}
+        prompt = caption.strip() or (
+            "Analyse this chart screenshot for the owner. Cover market "
+            "structure, the key levels you can actually see, the setup this "
+            "represents, and the options trade you would take with entry, "
+            "stop and target. Say plainly if the image is unreadable. "
+            "Plain text, no markdown.")
+        self.llm.last_route = f"vision/{mime} {len(raw)//1024}KB"
+        return self.chat(chat, prompt, image=image)
+
+    def chat(self, chat: str, text: str, image: Optional[Dict[str, str]] = None) -> str:
         if not self.llm.available:
             return ("The assistant is not configured yet (no LLM key), so I only "
                     "understand commands. Send /help.\n"
@@ -423,6 +455,8 @@ class Agent:
         # decision is shown in /router so the owner can audit it.
         decision = router.classify(text)
         tier = decision.tier if self.llm.auto_route else ""
+        if image:
+            tier = "vision"
         if self.llm.auto_route:
             self.llm.last_route = (
                 f"{decision.label} score={decision.score} "
@@ -434,7 +468,8 @@ class Agent:
         used: Dict[str, int] = {}
         for step in range(4):
             try:
-                reply = self.llm.chat(messages, tier=tier)
+                reply = self.llm.chat(messages, tier=tier,
+                                     images=[image] if image and step == 0 else None)
             except LLMError as exc:
                 return f"assistant unavailable: {exc}\nCommands still work (/status)."
             self.store.quota_bump(date.today().isoformat(), "total")

@@ -171,10 +171,19 @@ class LLM:
         return bool(self.providers)
 
     def chat(self, messages: List[Dict[str, str]], *, max_tokens: int = 700,
-             temperature: float = 0.2, tier: str = "") -> str:
+             temperature: float = 0.2, tier: str = "",
+             images: Optional[List[Dict[str, str]]] = None) -> str:
         if not self.providers:
             raise LLMError("no LLM provider configured")
         candidates = self._candidates(tier)
+        if images:
+            # Only a multimodal provider can look at a chart; text-only models
+            # would hallucinate instead of admitting they cannot see it.
+            candidates = [p for p in candidates if _is_vision(p)]
+            if not candidates:
+                raise LLMError("no vision-capable provider configured "
+                               "(add GEMINI_API_KEY to agent.env)")
+            tier = "vision"
         # Reasoning models spend tokens thinking before answering.  Give the
         # deep tier room or the reply comes back truncated mid-analysis.
         if tier == "deep":
@@ -188,7 +197,7 @@ class LLM:
                 errors.append(f"{name}: daily budget {used}/{budget} spent")
                 continue
             try:
-                text = self._one(prov, messages, max_tokens, temperature)
+                text = self._one(prov, messages, max_tokens, temperature, images)
             except _ModelGone as exc:
                 errors.append(f"{name}: {exc}")
                 continue
@@ -204,19 +213,28 @@ class LLM:
 
     # ---------------------------------------------------------------- single
     def _one(self, prov: Dict[str, Any], messages: List[Dict[str, str]],
-             max_tokens: int, temperature: float) -> str:
+             max_tokens: int, temperature: float,
+             images: Optional[List[Dict[str, str]]] = None) -> str:
         kind = prov.get("kind", "openai")
         if kind == "gemini":
-            return self._gemini(prov, messages, max_tokens, temperature)
+            return self._gemini(prov, messages, max_tokens, temperature, images)
         return self._openai(prov, messages, max_tokens, temperature)
 
-    def _gemini(self, prov, messages, max_tokens, temperature) -> str:
+    def _gemini(self, prov, messages, max_tokens, temperature,
+                images: Optional[List[Dict[str, str]]] = None) -> str:
         system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
         contents = [
             {"role": "model" if m["role"] == "assistant" else "user",
              "parts": [{"text": m["content"]}]}
             for m in messages if m["role"] != "system"
         ]
+        if images:
+            # Attach to the most recent user turn: that is the one asking about
+            # the picture the owner just sent.
+            for turn in reversed(contents):
+                if turn["role"] == "user":
+                    turn["parts"] += [{"inlineData": img} for img in images]
+                    break
         payload: Dict[str, Any] = {
             "contents": contents,
             "generationConfig": {"temperature": temperature,

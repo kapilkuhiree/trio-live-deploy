@@ -85,6 +85,25 @@ class Telegram:
             except TelegramError as exc:
                 print(f"send failed: {exc}", file=sys.stderr, flush=True)
 
+    def download(self, file_id: str, limit: int = 4_000_000) -> bytes:
+        """Fetch an inbound file (a chart screenshot) as raw bytes."""
+        body = self._call("getFile", {"file_id": file_id}, timeout=20)
+        path = (body.get("result") or {}).get("file_path")
+        if not path:
+            raise TelegramError("getFile returned no file_path")
+        url = f"https://api.telegram.org/file/bot{self.token}/{path}"
+        req = urllib.request.Request(url, headers={"User-Agent": "trio-agent/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                data = resp.read(limit + 1)
+        except urllib.error.HTTPError as exc:
+            raise TelegramError(f"HTTP {exc.code} downloading image") from exc
+        except (urllib.error.URLError, OSError) as exc:
+            raise TelegramError(f"network: {exc}") from exc
+        if len(data) > limit:
+            raise TelegramError("image larger than 4 MB")
+        return data
+
     def drain(self, offset: int) -> int:
         """Consume any backlog so a restart does not replay old commands."""
         try:
@@ -124,13 +143,30 @@ def parse_update(update: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     msg = update.get("message") or update.get("edited_message") or {}
     chat = (msg.get("chat") or {})
     chat_id = chat.get("id")
+    if chat_id is None:
+        return None
     text = msg.get("text")
-    if chat_id is None or not isinstance(text, str):
+    if not isinstance(text, str):
+        caption = msg.get("caption")
+        text = caption if isinstance(caption, str) else ""
+    who = ((msg.get("from") or {}).get("username") or "")
+    photos = msg.get("photo") or []
+    if photos:
+        # Telegram sends several sizes; the largest is the one worth analysing.
+        best = max(photos, key=lambda p: (p.get("width") or 0) * (p.get("height") or 0))
+        return {
+            "chat_id": str(chat_id),
+            "text": text.strip(),
+            "photo": best.get("file_id"),
+            "user": who,
+            "msg_id": msg.get("message_id"),
+        }
+    if not text.strip():
         return None
     return {
         "chat_id": str(chat_id),
         "text": text.strip(),
-        "user": ((msg.get("from") or {}).get("username") or ""),
+        "user": who,
         "msg_id": msg.get("message_id"),
     }
 
