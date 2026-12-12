@@ -170,6 +170,60 @@ class LLM:
     def available(self) -> bool:
         return bool(self.providers)
 
+    def transcribe(self, mime: str, data_b64: str) -> str:
+        """Speech-to-text for Telegram voice notes.
+
+        Gemini is the only provider here that accepts audio, and its dedicated
+        transcribe endpoint is ~20x faster than asking a general model to do it
+        (2 s vs 40 s on a 9-second clip).
+        """
+        geminis = [p for p in self.providers if p.get("kind") == "gemini"]
+        if not geminis:
+            raise LLMError("voice notes need a Gemini key (set GEMINI_API_KEY)")
+        prov = geminis[0]
+        models = _dedupe(list(prov.get("transcribe_models") or []) +
+                         ["gemini-3.5-transcribe", "gemini-transcribe-1"])
+        errors: List[str] = []
+        for model in models:
+            try:
+                text = self._transcribe_one(prov, model, mime, data_b64)
+            except _ModelGone as exc:
+                errors.append(f"{model}: {exc}")
+                continue
+            except Exception as exc:
+                errors.append(f"{model}: {_short(exc)}")
+                continue
+            if text:
+                self.store.quota_bump(self._day(), prov["name"])
+                self.last_provider = prov["name"]
+                return text
+            errors.append(f"{model}: empty transcription")
+        raise LLMError("; ".join(errors) or "transcription failed")
+
+    def _transcribe_one(self, prov, model: str, mime: str, data_b64: str) -> str:
+        payload = {
+            "contents": [{"role": "user", "parts": [
+                {"text": "Transcribe this recording exactly as spoken. "
+                         "Preserve numbers and ticker symbols. "
+                         "Output only the words, no commentary."},
+                {"inlineData": {"mimeType": mime, "data": data_b64}}]}],
+            "generationConfig": {"temperature": 0, "maxOutputTokens": 800},
+        }
+        url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
+               f"{model}:generateContent?key={prov['api_key']}")
+        try:
+            body = _post_json(url, payload, headers={}, timeout=120)
+        except urllib.error.HTTPError as exc:
+            detail = _read_err(exc)
+            if exc.code in (404, 400) and "model" in detail.lower():
+                raise _ModelGone(f"model {model} unavailable")
+            raise LLMError(f"HTTP {exc.code}: {detail}")
+        try:
+            parts = body["candidates"][0]["content"]["parts"]
+            return "".join(p.get("text", "") for p in parts).strip()
+        except (KeyError, IndexError):
+            raise LLMError(f"no candidates ({body.get('promptFeedback', {})})")
+
     def chat(self, messages: List[Dict[str, str]], *, max_tokens: int = 700,
              temperature: float = 0.2, tier: str = "",
              images: Optional[List[Dict[str, str]]] = None) -> str:

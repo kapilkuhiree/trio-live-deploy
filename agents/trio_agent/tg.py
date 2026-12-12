@@ -161,6 +161,20 @@ def parse_update(update: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             "user": who,
             "msg_id": msg.get("message_id"),
         }
+    # Voice notes and audio files carry speech, not text.  Telegram gives OGG/Opus
+    # for a voice note and whatever the sender used for an audio file, so the
+    # mime type is passed through instead of guessed.
+    clip = msg.get("voice") or msg.get("audio") or msg.get("video_note") or {}
+    if clip:
+        return {
+            "chat_id": str(chat_id),
+            "text": text.strip(),
+            "voice": clip.get("file_id"),
+            "voice_mime": clip.get("mime_type") or "audio/ogg",
+            "voice_seconds": clip.get("duration") or 0,
+            "user": who,
+            "msg_id": msg.get("message_id"),
+        }
     if not text.strip():
         return None
     return {

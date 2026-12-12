@@ -41,9 +41,11 @@ CRITICAL INSTRUCTIONS:
 4. Never invent a position, price, PnL, balance or order id. Read it or say you have not checked.
 5. You cannot place or modify orders. Flatten/arm/probe are queued for confirmation.
 6. The research lab is evidence, not a promise. When reporting a sweep, quote the verdict word and trade count.
-7. Anything time-sensitive - "latest", "current", "today", "news", "now", "this week", "what is the repo rate", "who is the RBI governor" - must be answered by calling `search` first. Your training data is stale; never present remembered facts as current. If the search returns nothing useful, say the live data could not be fetched and state the as-of date you are sure about.
+7. Live facts need the web, opinions do not. Call `search` only when the answer depends on a checkable fact (a rate, a price, a headline, a date, who/what/where). Never call it to form a view, and never present remembered numbers as current.
+8. Answer the actual question in the first sentence. If the owner asks "gap up or down", give a direction and the reason behind it. If they ask for a number, give the number. Put any "I could not verify X" caveat at the end, once, in one line - never as the opening and never as the whole answer. Hedging before answering is a failure.
+9. If an image is attached, state what is actually visible in it first (structure, levels, candles, trend) and build the answer on that before adding outside context. If the image does not show what the question assumes, say so plainly.
 
-Style: plain text, no markdown, no tables, no emoji spam. Be concise when reviewing operational status, but thorough, insightful, and educational when answering questions or discussing strategies. Lead with the answer, then the detail. Money is INR (write Rs).
+Style: plain text, no markdown, no tables, no emoji spam. Reply in the owner's language: if he writes Hinglish or Hindi, answer in that same mix, not in formal English. Be concise when reviewing operational status, but thorough, insightful, and educational when answering questions or discussing strategies. Lead with the answer, then the detail. Money is INR (write Rs).
 
 You may call tools ONLY when explicitly requested or necessary. To call one, reply with ONE json object and nothing else:
 {"tool": "<name>", "args": {...}}
@@ -174,10 +176,16 @@ class Agent:
             self.tg.send(chat, "Slow down - message limit reached for this hour.")
             return
 
-        self.store.add_msg(chat, "user", f"[photo] {text}".strip() if msg.get("photo") else text)
+        self.store.add_msg(chat, "user",
+                           f"[photo] {text}".strip() if msg.get("photo")
+                           else f"[voice] {text}".strip() if msg.get("voice")
+                           else text)
         try:
             if msg.get("photo"):
                 reply = self.handle_photo(chat, msg["photo"], text)
+            elif msg.get("voice"):
+                reply = self.handle_voice(chat, msg["voice"],
+                                          msg.get("voice_mime") or "audio/ogg", text)
             else:
                 reply = self.handle_text(chat, text)
         except Exception as exc:
@@ -425,14 +433,48 @@ class Agent:
         else:
             mime = "image/jpeg"
         image = {"mimeType": mime, "data": base64.b64encode(raw).decode()}
-        prompt = caption.strip() or (
-            "Analyse this chart screenshot for the owner. Cover market "
-            "structure, the key levels you can actually see, the setup this "
-            "represents, and the options trade you would take with entry, "
-            "stop and target. Say plainly if the image is unreadable. "
-            "Plain text, no markdown.")
+        if caption.strip():
+            prompt = (f"The owner attached this chart screenshot.\n\n"
+                      f"Their question: {caption.strip()}\n\n"
+                      "Answer that question directly, using what the image "
+                      "actually shows. Lead with the answer in your first "
+                      "sentence. Plain text, no markdown.")
+        else:
+            prompt = ("Analyse this chart screenshot for the owner. Cover market "
+                      "structure, the key levels you can actually see, the setup "
+                      "this represents, and the options trade you would take with "
+                      "entry, stop and target. Say plainly if the image is "
+                      "unreadable. Plain text, no markdown.")
         self.llm.last_route = f"vision/{mime} {len(raw)//1024}KB"
         return self.chat(chat, prompt, image=image)
+
+    def handle_voice(self, chat: str, file_id: str, mime: str, caption: str) -> str:
+        """Voice note path: transcribe first, then treat it as typed text.
+
+        Repeating the heard text back matters: speech-to-text mangles ticker
+        names and strikes, and the owner needs to see what was understood
+        before trusting the answer.
+        """
+        try:
+            raw = self.tg.download(file_id, limit=16_000_000)
+        except TelegramError as exc:
+            return f"could not download that voice note: {exc}"
+        if raw[:4] == b"OggS":
+            mime = "audio/ogg"
+        elif raw[:4] == b"RIFF":
+            mime = "audio/wav"
+        elif raw[:4] == b"fLaC":
+            mime = "audio/flac"
+        elif raw[:3] == b"ID3":
+            mime = "audio/mpeg"
+        try:
+            heard = self.llm.transcribe(mime, base64.b64encode(raw).decode())
+        except LLMError as exc:
+            return f"could not transcribe that voice note: {exc}"
+        if not heard.strip():
+            return "The voice note came through but no speech was recognised. Try again in a quieter spot."
+        reply = self.chat(chat, (caption + "\n\n" if caption else "") + heard)
+        return f"Heard: {heard}\n\n{reply}"
 
     def chat(self, chat: str, text: str, image: Optional[Dict[str, str]] = None) -> str:
         if not self.llm.available:
@@ -445,8 +487,9 @@ class Agent:
             return "Daily assistant budget reached. Commands still work (/status)."
 
         messages = [{"role": "system",
-                     "content": SYSTEM + f"\n\nCURRENT DATE: {date.today().isoformat()} "
-                                        "(Asia/Kolkata). Treat this as today."}]
+                     "content": SYSTEM + f"\n\nCURRENT DATE: {date.today().strftime('%A, %Y-%m-%d')} "
+                                        "(Asia/Kolkata). Treat this as today; never "
+                                        "state a different weekday or year."}]
         messages += self.store.history(chat, self.cfg.rules["history_turns"])
         if messages[-1]["content"] != text:
             messages.append({"role": "user", "content": text})
@@ -469,14 +512,22 @@ class Agent:
         for step in range(4):
             try:
                 reply = self.llm.chat(messages, tier=tier,
-                                     images=[image] if image and step == 0 else None)
+                                     images=[image] if image else None)
             except LLMError as exc:
                 return f"assistant unavailable: {exc}\nCommands still work (/status)."
             self.store.quota_bump(date.today().isoformat(), "total")
 
             call = parse_call(reply)
             if call is None:
-                return reply
+                if _looks_like_tool_json(reply):
+                    # Never forward a raw tool-call blob to the owner.
+                    messages.append({"role": "assistant", "content": reply})
+                    messages.append({"role": "user", "content":
+                                     "That reply was raw JSON. Answer the "
+                                     "owner now in plain prose. No tool call, "
+                                     "no JSON, no code block."})
+                    continue
+                return _plain(reply)
             name, args, why = call
             if name not in tools.LLM_TOOLS:
                 messages.append({"role": "assistant", "content": reply})
@@ -553,23 +604,26 @@ class Agent:
 def _loads_loose(text: str):
     """json.loads, tolerating the ways a model's tool call gets mangled.
 
-    Free models wrap the object in prose, or stop mid-object when they hit
-    the token cap (max_tokens cuts the reply, not the model).  A truncated
-    call is the common case, so a missing closing brace is repaired instead
-    of being silently treated as ordinary chat text.
+    Free models wrap the object in prose, stop mid-object when they hit the
+    token cap, or emit two calls back to back.  A truncated call is the common
+    case, so a missing closing brace is repaired; a second object after the
+    first is ignored instead of failing the whole parse.
     """
     start = text.find("{")
     if start < 0:
         return None
     tail = text[start:]
-    candidates = [text]
+    candidates = [_first_object(tail)]
     end = tail.rfind("}")
     if end >= 0:
         candidates.append(tail[:end + 1])
+    candidates.append(text)
     candidates.append(tail)
-    for extra in ("}", "}}", "}}}", "}}}}"):
-        candidates.append(tail + extra)
+    for extra in ("}", "}}"):
+        candidates.append(_first_object(tail) + extra)
     for cand in candidates:
+        if not cand:
+            continue
         try:
             obj = json.loads(cand)
         except json.JSONDecodeError:
@@ -577,6 +631,46 @@ def _loads_loose(text: str):
         if isinstance(obj, dict):
             return obj
     return None
+
+
+def _first_object(text: str) -> str:
+    """Return the first balanced {...} block, respecting strings and escapes."""
+    start = text.find("{")
+    if start < 0:
+        return ""
+    depth, in_str, esc = 0, False, False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:i + 1]
+    return text[start:]
+
+
+def _looks_like_tool_json(text: str) -> bool:
+    head = (text or "").lstrip()
+    return head.startswith("{") and '"tool"' in head
+
+
+def _plain(text: str) -> str:
+    """Telegram renders plain text, so markdown emphasis would show as noise."""
+    out = text or ""
+    if "```" not in out:
+        out = out.replace("**", "").replace("__", "")
+    return out.strip()
 
 
 def parse_call(reply: str):
