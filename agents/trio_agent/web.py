@@ -21,7 +21,7 @@ import socket
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/122 Safari/537.36")
@@ -150,18 +150,30 @@ def search(args: Dict[str, Any]) -> str:
         except Exception as exc:                     # noqa: BLE001 - degrade
             note = (note + " " if note else "") + f"(serper failed: {type(exc).__name__})"
 
-    # No key: Wikipedia still answers, and that is honestly all that is left.
-    # Google, Bing, DuckDuckGo, Brave, Ecosia and every SearXNG instance we
-    # tested serve an anti-bot wall or 429 to a datacenter IP.
-    try:
-        rows = _wikipedia(query, count)
-        if rows:
-            return (_render("wikipedia", query, rows)
-                    + f"\n\n{note + ' ' if note else ''}"
-                    "(keyless fallback: general knowledge only, no live web. "
-                    "Add TAVILY_API_KEY or SERPER_API_KEY for real search)")
-    except Exception:                                # noqa: BLE001
-        pass
+    # No key: live finance homepages still render from this IP, which is far
+    # more useful than a Wikipedia article for anything market-related.  Google,
+    # Bing, DuckDuckGo, Brave, Ecosia and every SearXNG instance we tested
+    # serve an anti-bot wall or 429 to a datacenter IP.
+    marketish = any(w in query.lower() for w in _MARKET_TERMS)
+    order = ("headlines", "wiki") if marketish else ("wiki", "headlines")
+    for source in order:
+        try:
+            if source == "headlines":
+                rows = _headlines(query, count)
+                if rows:
+                    return (_render("live headlines", query, rows)
+                            + f"\n\n{note + ' ' if note else ''}"
+                            "(keyless fallback: today's finance homepages, "
+                            "fetched live. Add TAVILY_API_KEY for full search)")
+            else:
+                rows = _wikipedia(query, count)
+                if rows:
+                    return (_render("wikipedia", query, rows)
+                            + f"\n\n{note + ' ' if note else ''}"
+                            "(keyless fallback: general knowledge only. "
+                            "Add TAVILY_API_KEY or SERPER_API_KEY for real search)")
+        except Exception:                                # noqa: BLE001
+            continue
     return (f"web search needs a key from this server. {note}".strip() + "\n"
             "Google/Bing/DuckDuckGo/Brave all block datacenter IPs, so keyless "
             "search is not reliable.\n"
@@ -170,6 +182,50 @@ def search(args: Dict[str, Any]) -> str:
             "Meanwhile /fetch <url> works on any page that allows this IP: "
             "varsity.zerodha.com, blog.quantinsti.com, github.com, "
             "economictimes.indiatimes.com.")
+
+
+_MARKET_TERMS = (
+    "nifty", "bank nifty", "sensex", "market", "rbi", "repo", "sebi", "fii",
+    "dii", "vix", "option", "stock", "share", "earnings", "ipo", "rupee",
+    "inflation", "budget", "fed", "crude", "gold", "bond", "yield", "nse",
+    "bse", "expiry", "derivative",
+)
+
+_MARKET_PAGES = (
+    ("Economic Times", "https://economictimes.indiatimes.com/markets"),
+    ("Moneycontrol", "https://www.moneycontrol.com/news/business/markets/"),
+)
+
+
+def _headlines(query: str, count: int) -> List[Dict[str, str]]:
+    """Scrape headline-shaped lines from finance homepages, best match first.
+
+    Crude on purpose: no parser, no dependency.  The model gets today's real
+    headlines with a source URL, which is enough to answer "what happened
+    today" without inventing anything.
+    """
+    terms = [t for t in re.split(r"\W+", query.lower()) if len(t) > 3]
+    scored: Dict[str, Tuple[int, Dict[str, str]]] = {}
+    for name, url in _MARKET_PAGES:
+        try:
+            raw = _get(url)
+        except Exception:                            # noqa: BLE001 - degrade
+            continue
+        for line in _plain(raw).splitlines():
+            text = " ".join(line.split())
+            if not 35 <= len(text) <= 180:
+                continue
+            if text.count(" ") < 4:
+                continue
+            score = sum(1 for t in terms if t in text.lower())
+            prev = scored.get(text)
+            if prev is None or score > prev[0]:
+                scored[text] = (score, {"title": text, "url": url,
+                                        "snippet": f"source: {name}"})
+    rows = [row for _score, row in
+            sorted(scored.values(), key=lambda s: -s[0])][:count]
+    return rows
+
 
 
 def _render(engine: str, query: str, rows: List[Dict[str, str]]) -> str:

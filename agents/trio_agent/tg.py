@@ -66,21 +66,23 @@ class Telegram:
         body = self._call(
             "getUpdates",
             {"offset": offset, "timeout": timeout,
-             "allowed_updates": ["message"]},
+             "allowed_updates": ["message", "edited_message", "callback_query"]},
             timeout=timeout + 15,
         )
         return body.get("result", []) or []
 
-    def send(self, chat_id: str, text: str) -> None:
+    def send(self, chat_id: str, text: str, reply_markup: Optional[Dict[str, Any]] = None) -> None:
         text = (text or "").strip() or "(empty)"
         for chunk in _chunks(text):
             if self.dry:
                 print(f"[dry] -> {chat_id}: {chunk}", file=sys.stderr, flush=True)
                 continue
             try:
-                self._call("sendMessage", {"chat_id": chat_id, "text": chunk})
+                payload: Dict[str, Any] = {"chat_id": chat_id, "text": chunk}
+                if reply_markup:
+                    payload["reply_markup"] = reply_markup
+                self._call("sendMessage", payload)
             except TelegramError as exc:
-                # Markdown is not used, so a 400 means bad content, not markup.
                 print(f"send failed: {exc}", file=sys.stderr, flush=True)
 
     def drain(self, offset: int) -> int:
@@ -106,6 +108,19 @@ def _chunks(text: str) -> List[str]:
 
 def parse_update(update: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Flatten an update into {chat_id, text, user, msg_id} or None."""
+    cq = update.get("callback_query")
+    if cq:
+        msg = cq.get("message") or {}
+        chat = (msg.get("chat") or {})
+        chat_id = chat.get("id")
+        data = cq.get("data")
+        if chat_id is not None and isinstance(data, str):
+            return {
+                "chat_id": str(chat_id),
+                "text": data.strip(),
+                "user": ((cq.get("from") or {}).get("username") or ""),
+                "msg_id": msg.get("message_id"),
+            }
     msg = update.get("message") or update.get("edited_message") or {}
     chat = (msg.get("chat") or {})
     chat_id = chat.get("id")

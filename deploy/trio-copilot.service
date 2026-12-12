@@ -1,0 +1,12 @@
+[Unit]
+Description=TRIO Autonomous Evening Co-Pilot Research Brief
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/opt/trio
+Environment=TZ=Asia/Kolkata
+ExecStart=/opt/trio/bin/trio-copilot-nightly
+Nice=15
